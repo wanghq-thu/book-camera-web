@@ -3,7 +3,8 @@ Description=RealSense D405 and USB camera preview
 
 [Service]
 WorkingDirectory=%h/workspace/book_robot/camera_web
-ExecStart=%h/anaconda3/envs/book_robot/bin/python -u server.py --bind 192.168.1.100 --port 8080 --allow 192.168.1.117 --allow 192.168.1.105
+ExecStart=%h/anaconda3/envs/book_robot/bin/python -u server.py --bind 127.0.0.1 --bind 192.168.1.100 --port 8080 --allow 192.168.1.117 --allow 192.168.1.105
+KillSignal=SIGINT
 Restart=on-failure
 RestartSec=5
 

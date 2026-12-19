@@ -1,10 +1,14 @@
 """按需提供三相机实时预览及 D405 对齐深度图。"""
 
 import argparse
+from contextlib import ExitStack
+import errno
 import glob
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address
 import logging
 from pathlib import Path
+import selectors
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -260,8 +264,14 @@ class Camera:
 
 
 class PreviewServer(ThreadingHTTPServer):
+    # 外层 selector 已等待可读事件，避免二次等待阻塞其他监听地址。
+    timeout = 0
+
     def verify_request(self, request, client_address):
-        return client_address[0] in self.clients
+        # 即使监听 0.0.0.0，也按本次连接实际到达的网卡地址检查来源。
+        destination = request.getsockname()[0]
+        source = client_address[0]
+        return source == destination or (not destination.startswith("127.") and source in self.clients)
 
 
 class PreviewHandler(BaseHTTPRequestHandler):
@@ -291,9 +301,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def serve_preview(self):
-        host = self.headers.get("Host", "").split(":")[0]
-        if (host not in {self.server.server_address[0], "localhost"}
-                or (self.path != "/" and self.headers.get("Sec-Fetch-Site") == "cross-site")):
+        host = self.headers.get("Host", "").split(":")[0].lower()
+        address = self.connection.getsockname()[0]
+        valid_host = host == address or (address == "127.0.0.1" and host == "localhost")
+        if not valid_host or (self.path != "/" and self.headers.get("Sec-Fetch-Site") == "cross-site"):
             self.send_error(403)
             return
         url = urlsplit(self.path)
@@ -328,28 +339,69 @@ class PreviewHandler(BaseHTTPRequestHandler):
             super().log_request(code, size)
 
 
+def run_servers(servers):
+    """所有地址共享采集线程，每个 HTTP 连接仍由独立线程处理。"""
+    pending = list(servers)
+    retry_at = 0
+    with selectors.DefaultSelector() as selector:
+        while True:
+            if pending and time.monotonic() >= retry_at:
+                for server in pending.copy():
+                    try:
+                        server.server_bind()
+                    except OSError as exc:
+                        # 网卡尚未获取地址时保留其他监听。端口冲突等错误直接报告。
+                        if exc.errno != errno.EADDRNOTAVAIL or len(servers) == 1:
+                            raise
+                        if not retry_at:
+                            logging.warning("地址 %s 暂不可用，每 5 秒重试", server.server_address[0])
+                        continue
+                    server.server_activate()
+                    selector.register(server, selectors.EVENT_READ)
+                    pending.remove(server)
+                    logging.info("预览已监听 %s:%s", *server.server_address)
+                retry_at = time.monotonic() + 5
+
+            timeout = max(0, retry_at - time.monotonic()) if pending else None
+            for key, _ in selector.select(timeout):
+                key.fileobj.handle_request()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bind", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--bind", action="append", help="监听的本机 IPv4，可重复，默认 127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080, help="所有地址共用的端口，默认 8080")
     parser.add_argument("--allow", action="append", default=[], help="允许访问的客户端 IPv4，可重复")
     args = parser.parse_args()
-    with PreviewServer((args.bind, args.port), PreviewHandler) as server:
-        server.page = Path(__file__).with_name("index.html").read_bytes()
-        server.clients = {args.bind, *args.allow}
-        server.cameras = {
-            "/frame/d405": Camera(d405),
-            "/frame/ugreen": Camera(ugreen),
-            "/frame/palm": Camera(palm),
-        }
+    try:
+        addresses = dict.fromkeys(IPv4Address("127.0.0.1" if host == "localhost" else host)
+                                  for host in args.bind or ["127.0.0.1"])
+    except ValueError as exc:
+        parser.error(str(exc))
+    if len(addresses) > 1 and any(ip.is_unspecified for ip in addresses):
+        parser.error("0.0.0.0 已包含所有 IPv4 地址，不能与其他 --bind 一起使用")
 
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    page = Path(__file__).with_name("index.html").read_bytes()
+    with ExitStack() as stack:
+        cameras = {}
+        for path, source in (("/frame/d405", d405), ("/frame/ugreen", ugreen), ("/frame/palm", palm)):
+            cameras[path] = Camera(source)
+            stack.callback(cameras[path].close)
+
+        servers = []
+        for address in addresses:
+            host = str(address)
+            server = stack.enter_context(PreviewServer((host, args.port), PreviewHandler,
+                                                       bind_and_activate=False))
+            server.page = page
+            server.clients = {host} if address.is_loopback else {host, *args.allow}
+            server.cameras = cameras
+            servers.append(server)
         try:
-            server.serve_forever()
+            run_servers(servers)
         except KeyboardInterrupt:
             pass
-        finally:
-            for camera in reversed(server.cameras.values()):
-                camera.close()
 
 
 if __name__ == "__main__":
