@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
 <link rel="icon" href="data:,">
-<title>实时画面 · 图书机器人</title>
+<title>实时画面 · 相机预览</title>
 <style>
   * { box-sizing:border-box }
   :root { --ink:#17252e; --muted:#61717d; --line:#dfe6e9; --accent:#007d70 }
@@ -26,10 +26,6 @@
   header { background:white; border-bottom:1px solid var(--line) }
   header .wrap { height:76px }
   .brand { gap:12px; font-size:19px; font-weight:700; letter-spacing:.04em }
-  .books-link { color:var(--accent); font-size:14px; font-weight:600; letter-spacing:0;
-    padding:4px 0 4px 18px; margin-left:6px; border-left:1px solid var(--line); text-decoration:none }
-  .books-link:hover { text-decoration:underline }
-  @media(max-width:550px) { header .host { display:none } }
   .logo { width:37px; height:37px; border-radius:11px; color:white; background:var(--accent);
     display:grid; place-items:center }
   .logo .icon { width:26px; height:26px; stroke-width:1.65 }
@@ -203,7 +199,7 @@
 </svg>
 <header>
   <div class="wrap row spread">
-    <div class="row brand"><div class="logo"><svg class="icon"><use href="#aperture"/></svg></div>图书机器人<a class="books-link" href="/books">图书跟踪 →</a></div>
+    <div class="row brand"><div class="logo"><svg class="icon"><use href="#aperture"/></svg></div>相机预览</div>
     <div class="row host mono"><svg class="icon"><use href="#server"/></svg><span id="host"></span><span class="divider"></span><time></time></div>
   </div>
 </header>

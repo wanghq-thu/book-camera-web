@@ -1,21 +1,13 @@
-"""按需提供三相机预览、D405 对齐深度图及绿联图书跟踪。"""
+"""按需提供三相机实时预览及 D405 对齐深度图。"""
 
 import argparse
 import glob
-import json
-import re
-from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
 from pathlib import Path
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
-
-if __package__:
-    from .books import TrackingError, track_books
-else:
-    from books import TrackingError, track_books
 
 
 class CameraError(Exception):
@@ -254,7 +246,7 @@ class Camera:
             except Exception as exc:
                 logging.warning("%s: %s", self.source.__name__, exc.__cause__ or exc)
                 with self.changed:
-                    self.error = (str(exc) if isinstance(exc, (CameraError, TrackingError))
+                    self.error = (str(exc) if isinstance(exc, CameraError)
                                   else "相机连接失败，请检查连接和占用情况")
                     self.changed.notify_all()
                     self.changed.wait_for(lambda: self.closed, timeout=1.5)
@@ -277,7 +269,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
     disable_nagle_algorithm = True
     timeout = 12
 
-    def reply(self, code, content_type, data, frame_id=None, color_length=None, meta_length=None):
+    def reply(self, code, content_type, data, frame_id=None, color_length=None):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -289,8 +281,6 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self.send_header("X-Frame-Id", str(frame_id))
         if color_length is not None:
             self.send_header("X-Color-Length", str(color_length))
-        if meta_length is not None:
-            self.send_header("X-Meta-Length", str(meta_length))
         self.end_headers()
         self.wfile.write(data)
 
@@ -300,46 +290,15 @@ class PreviewHandler(BaseHTTPRequestHandler):
         except (ConnectionError, TimeoutError):
             self.close_connection = True
 
-    def single(self, url):
-        token = self.headers.get('X-Book-Session', '')
-        if not re.fullmatch('[a-f0-9]{32}', token):
-            return self.send_error(400)
-        initial = None
-        try:
-            params = parse_qs(url.query, max_num_fields=3)
-            after = int(params['after'][0])
-            if 'book' in params:
-                obj = int(params['book'][0])
-                with self.server.seed_lock:
-                    meta, jpeg = next(pair for pair in self.server.seeds
-                                      if pair[0]['stream'] == params['source'][0] and pair[0]['frame'] == after)
-                seed = next(t for t in meta['tracks'] if t['id'] == obj)
-                initial = after, jpeg, seed
-        except (ValueError, KeyError, StopIteration):
-            return self.send_error(409)
-        frames = track_books(self.server.cameras['/frame/ugreen'], *self.server.single_address,
-                             single=token, initial=initial, after=after)
-        try:
-            meta, jpeg = next(frames)
-        except (CameraError, TrackingError) as exc:
-            return self.reply(503, 'text/plain; charset=utf-8', str(exc).encode())
-        finally:
-            frames.close()
-        self.reply(200, 'application/octet-stream', meta + jpeg, json.loads(meta)['frame'], meta_length=len(meta))
-
     def serve_preview(self):
         host = self.headers.get("Host", "").split(":")[0]
         if (host not in {self.server.server_address[0], "localhost"}
-                or (self.path not in ("/", "/books") and self.headers.get("Sec-Fetch-Site") == "cross-site")):
+                or (self.path != "/" and self.headers.get("Sec-Fetch-Site") == "cross-site")):
             self.send_error(403)
             return
         url = urlsplit(self.path)
-        if url.path == "/frame/single":
-            return self.single(url)
         if url.path == "/":
             self.reply(200, "text/html; charset=utf-8", self.server.page)
-        elif url.path == "/books":
-            self.reply(200, "text/html; charset=utf-8", self.server.books_page)
         elif url.path in self.server.cameras or url.path in ("/frame/depth", "/frame/d405-pair"):
             try:
                 after = int(parse_qs(url.query, max_num_fields=3).get("after", ["0"])[0])
@@ -348,15 +307,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 return
             try:
                 source = "/frame/d405" if url.path in ("/frame/depth", "/frame/d405-pair") else url.path
-                # 跟踪首帧可能同时需要等待相机启动和 SAM3 预热。
-                timeout = 18 if source == "/frame/books" else 5
-                frame_id, image = self.server.cameras[source].read(after, timeout=timeout)
+                frame_id, image = self.server.cameras[source].read(after, timeout=5)
             except CameraError as exc:
                 self.reply(503, "text/plain; charset=utf-8", str(exc).encode())
-                return
-            if source == "/frame/books":
-                meta, jpeg = image
-                self.reply(200, "application/octet-stream", meta + jpeg, frame_id, meta_length=len(meta))
                 return
             if source == "/frame/d405":
                 color, depth = image
@@ -380,12 +333,9 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--allow", action="append", default=[], help="允许访问的客户端 IPv4，可重复")
-    parser.add_argument("--sam-host", default="127.0.0.1", help="SAM3 跟踪服务地址")
-    parser.add_argument("--sam-port", type=int, default=8025)
     args = parser.parse_args()
     with PreviewServer((args.bind, args.port), PreviewHandler) as server:
         server.page = Path(__file__).with_name("index.html").read_bytes()
-        server.books_page = Path(__file__).with_name("books.html").read_bytes()
         server.clients = {args.bind, *args.allow}
         server.cameras = {
             "/frame/d405": Camera(d405),
@@ -393,17 +343,6 @@ def main():
             "/frame/palm": Camera(palm),
         }
 
-        server.single_address = args.sam_host, 8026
-        server.seeds = deque(maxlen=8)
-        server.seed_lock = threading.Lock()
-
-        def books():
-            for meta, jpeg in track_books(server.cameras["/frame/ugreen"], args.sam_host, args.sam_port):
-                with server.seed_lock:
-                    server.seeds.append((json.loads(meta), jpeg))
-                yield meta, jpeg
-
-        server.cameras["/frame/books"] = Camera(books, idle_seconds=2)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

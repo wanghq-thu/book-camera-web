@@ -1,8 +1,6 @@
-# 三相机实时预览、D405 深度图与图书跟踪
+# 多相机实时预览
 
-在当前电脑打开 [实时画面](http://192.168.1.100:8080/)。首次打开时，相机启动和自动曝光通常需要 1–3 秒。
-
-点击顶部「图书跟踪」或直接打开 [图书检测与跟踪](http://192.168.1.100:8080/books)。两个网页可以同时使用绿联 CM930。
+在 Linux 主机上运行一个 Python 服务，即可在浏览器中查看三台相机的四路画面。服务直接从 USB 设备取帧，网页、图标和脚本均由本机提供。运行时只需 `server.py`、`index.html` 和相机依赖，无需其他工程、GPU 或外部服务。
 
 | 画面 | 采集方式 | 分辨率 | 目标帧率 |
 | --- | --- | --- | --- |
@@ -13,18 +11,26 @@
 
 默认四画面同屏，可选择「D405」「深度」「绿联4K」或「掌部」单独放大。网页按窗口大小等比例显示，并标明解码分辨率和浏览器实际刷新帧率。绿联单独查看和四画面查看均使用原生 4K。按相机图标将当前 JPEG 保存到浏览器下载目录。中心参考线仅在网页上显示，不会写入图片。
 
-## 绿联 4K 图书检测与跟踪
+## 快速启动
 
-打开跟踪页即开始检测所有可见图书。彩色轮廓和编号代表 SAM 3 视频会话中的不同目标。列表按书脊中心从左到右排列。中心坐标以原始 3840 × 2160 图像左上角为原点，向右为 X 正方向，向下为 Y 正方向，单位为像素。
+使用 Python 3.10 和有相机访问权限的 Linux 账号，在仓库根目录执行以下命令。新环境使用无图形界面的 OpenCV。如果已有可用的 OpenCV、NumPy 和 pyrealsense2，可直接运行最后一行。
 
-- 点击书脊、编号或列表行，高亮一本书并显示中心点。再次点击或点击坐标旁的关闭按钮取消选中。选中只影响当前浏览器的显示，后台继续跟踪全部目标。
-- 可单独开关分割、边框和编号。暂停后可检查当前帧，使用相机按钮保存带当前标注的 4K JPEG。原图可从预览页保存。
-- 目标被完全遮挡或移出画面后可能重新分配 ID。ID 只在同一段连续跟踪会话内有效。此页不识别书名，不计算深度，也不调用机械臂或手部控制程序。
-- 「SAM 3」后的毫秒数是服务端解码、推理和轮廓提取耗时。FPS 是浏览器收到并画出的实际跟踪帧率，通常低于相机采集帧率。推理期间直接跳过旧帧，绝不将旧标注叠加到新图像上。
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python server.py
+```
 
-仅打开普通预览不会向 SAM3 上传图像。跟踪页的所有观看者共享一个跟踪线程。暂停、切到后台或关闭页面后会停止请求跟踪结果。最后一个读者离开约 2 秒后跟踪线程停止，再经过约 4 秒且无人预览绿联时释放相机。恢复后如建立了新会话，之前的选中状态会清除。
+默认只在本机提供预览。打开 [本机预览](http://127.0.0.1:8080/) 后，首次启动相机通常需要 1–3 秒。缺少某台相机时，其他通道仍可使用。
 
-机器人直连 `192.168.112.159:8025`，推理服务只接收来自配置出口地址的请求。两端使用 `~/.config/book-sam3.env` 中相同的 `BOOK_SAM_TOKEN` 对帧号、会话号和 JPEG 做 HMAC-SHA256 校验。HTTP 图像流没有加密，仅在可信局域网中使用。机器人端缺少该配置时原预览可正常使用。模型、部署及排错说明见服务器目录 `/home/wanghq/git_rep/book_robot_server/README.md`。
+要从局域网打开网页，将 `--bind` 设为接相机的主机 IPv4 地址，每个允许访问的客户端单独指定一次 `--allow`。例如在当前机器人上运行以下命令后，可从允许的电脑打开 [机器人预览](http://192.168.1.100:8080/)。
+
+```bash
+python server.py --bind 192.168.1.100 --port 8080 --allow 192.168.1.117 --allow 192.168.1.105
+```
+
+服务也允许绑定地址本身访问。HTTP 画面没有加密或密码验证，仅在可信局域网中使用。
 
 ## D405 深度后处理与对齐
 
@@ -42,26 +48,21 @@ D405 彩色和深度使用同一条采集管线。每次显示深度图时，网
 
 三路相机独立重试。遇到“重连中”时，可检查 USB 连接，以及是否有其他进程占用相机。D405 根据型号选择。绿联和掌部相机分别按 `/dev/v4l/by-id/` 下的 `*UGREEN*CM930*video-index0` 和 `*RYS_CAMERA317024*video-index0` 选择，均要求只有一个匹配设备。
 
-## 服务管理
+## 使用 systemd 管理预览
 
-在机器人上以 `robot` 用户运行。服务随该用户的 systemd 用户会话启动，使用已有的 `~/anaconda3/envs/book_robot/bin/python` 和其中的 OpenCV、NumPy、pyrealsense2。服务独立于机器人控制程序，不需要启动 `main.py`。
+`book-camera-web.service` 是当前机器人的用户服务配置。部署到其他主机时，先将 `WorkingDirectory` 改为仓库所在目录，将 `ExecStart` 中的 Python 路径、绑定地址和允许访问的地址改为本机配置。当前机器人使用 `~/workspace/book_robot/camera_web` 和 `~/anaconda3/envs/book_robot/bin/python`。
 
-```bash
-systemctl --user status book-camera-web
-systemctl --user stop book-camera-web
-systemctl --user start book-camera-web
-journalctl --user -u book-camera-web -n 30 --no-pager
-```
-
-部署目录为 `~/workspace/book_robot/camera_web`。服务文件 `~/.config/systemd/user/book-camera-web.service` 链接至该目录中的同名文件。修改 Python 或 HTML 后需重启服务并刷新网页。
-
-当前只监听 `192.168.1.100:8080`，允许机器人自己和 `192.168.1.117` 访问。HTTP 没有加密和密码验证，仅用于可信局域网。电脑地址变化时，更新服务文件中的 `--allow` 地址，再执行以下命令。
+在仓库根目录执行以下命令安装用户服务。手动运行的预览进程应先退出，以释放端口和设备。
 
 ```bash
+mkdir -p ~/.config/systemd/user
+systemctl --user link "$PWD/book-camera-web.service"
 systemctl --user daemon-reload
-systemctl --user restart book-camera-web
+systemctl --user enable --now book-camera-web.service
 ```
 
-## 本地测试
+修改服务文件后先执行 `systemctl --user daemon-reload`。更新 Python 或 HTML 后，执行 `systemctl --user restart book-camera-web` 并刷新网页。使用 `systemctl --user status book-camera-web` 查看状态，使用 `journalctl --user -u book-camera-web -n 30 --no-pager` 查看最近日志。
 
-在项目根目录执行 `python -m pytest -q tests/test_camera_web.py tests/test_camera_books.py tests/test_book_robot_server.py`。测试使用模拟帧，不访问摄像头或 GPU。
+## 测试
+
+在仓库根目录运行 `python -m unittest discover -s tests -v`。测试使用本机回环和模拟帧，不会打开相机。
