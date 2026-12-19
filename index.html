@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:,">
+<title>实时画面 · 图书机器人</title>
+<style>
+  * { box-sizing:border-box }
+  :root { --ink:#17252e; --muted:#61717d; --line:#dfe6e9; --accent:#007d70 }
+  body { margin:0; min-height:100vh; background:#f3f6f8; color:var(--ink);
+    font:14px/1.5 Inter,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif }
+  [hidden] { display:none !important }
+  .row, button { display:flex; align-items:center; gap:9px }
+  .spread { justify-content:space-between }
+  .wrap { width:92%; max-width:1720px; margin:auto }
+  .icon { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.8;
+    stroke-linecap:round; stroke-linejoin:round; flex:none }
+  .mono { font-family:Consolas,"SFMono-Regular",monospace; font-variant-numeric:tabular-nums }
+  button { font:inherit; font-weight:550; cursor:pointer; justify-content:center; background:transparent;
+    color:inherit; padding:0 15px; border:0; border-radius:8px; height:40px; transition:background .15s }
+  button:hover { background:#e9f0f2 }
+  button:disabled { cursor:default; opacity:.42; background:none }
+  button:focus-visible { outline:3px solid #51b5b2; outline-offset:2px }
+  header { background:white; border-bottom:1px solid var(--line) }
+  header .wrap { height:76px }
+  .brand { gap:12px; font-size:19px; font-weight:700; letter-spacing:.04em }
+  .books-link { color:var(--accent); font-size:14px; font-weight:600; letter-spacing:0;
+    padding:4px 0 4px 18px; margin-left:6px; border-left:1px solid var(--line); text-decoration:none }
+  .books-link:hover { text-decoration:underline }
+  @media(max-width:550px) { header .host { display:none } }
+  .logo { width:37px; height:37px; border-radius:11px; color:white; background:var(--accent);
+    display:grid; place-items:center }
+  .logo .icon { width:26px; height:26px; stroke-width:1.65 }
+  .host { color:var(--muted); font-size:14px; gap:10px }
+  .divider { width:1px; height:16px; background:var(--line); margin:0 10px }
+  time { color:#344957 }
+  .tools { margin:clamp(28px,5vh,62px) 0 24px }
+  h1,h2 { margin:0; font-weight:650 }
+  h1 { font-size:clamp(25px,2.1vw,34px); letter-spacing:.02em }
+  .actions { gap:16px }
+  nav { background:#e6ebef; border:1px solid #dfe5e9; border-radius:11px; padding:3px }
+  nav.row { gap:2px }
+  nav button { height:34px; color:#596974; min-width:76px }
+  nav button[aria-pressed=true] { background:white; color:var(--accent); box-shadow:0 1px 4px #18314619 }
+  #pause { background:#1b303b; color:white; height:42px; border-radius:10px }
+  #pause:hover { background:#304c5a }
+  #views { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; padding-bottom:12px }
+  #views.single { grid-template-columns:minmax(0,1fr); max-width:min(100%, max(840px, (100vh - 360px)*16/9)); margin:auto }
+  article { min-width:0; background:white; border:1px solid var(--line); border-radius:17px; overflow:hidden;
+    box-shadow:0 4px 12px #1d394507,0 1px 2px #1d394505 }
+  .name { padding:0 22px; height:74px }
+  .name .row { gap:13px }
+  .device { width:46px; height:34px }
+  h2 { font-size:clamp(17px,1.3vw,21px) }
+  .state { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:550;
+    padding:5px 11px; border-radius:20px; color:#596974; background:#edf2f5 }
+  .state::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor }
+  [data-state=live] .state { color:#007563; background:#e2f7ef }
+  [data-state=live] .state::before { background:#0aae80 }
+  [data-state=error] .state { color:#a54821; background:#fff1e9 }
+  .scale { flex:1; max-width:200px; font-size:11px; color:var(--muted); white-space:nowrap }
+  .scale .labels { display:flex; justify-content:space-between; align-items:center; gap:5px }
+  .scale .invalid::before { content:""; display:inline-block; width:8px; height:8px;
+    margin-right:4px; background:black; border:1px solid #777; border-radius:2px }
+  .ramp { height:6px; border-radius:4px; margin-bottom:2px;
+    background:linear-gradient(90deg,#0000ff,#00ffff,#ffff00,#ff0000,#320000) }
+  .picture { aspect-ratio:16/9; position:relative; background:#10191f; overflow:hidden }
+  canvas { display:block; width:100%; height:100%; object-fit:contain }
+  .rgb-layer { position:absolute; inset:0; opacity:.45; pointer-events:none }
+  .message { display:flex; position:absolute; inset:0; align-items:center; justify-content:center;
+    flex-direction:column; gap:14px; color:#edf4f6; background:#10191f; text-align:center; padding:15px }
+  .message::before { content:""; width:26px; height:26px; border-radius:50%; border:3px solid #384b53;
+    border-top-color:#61dfc7; animation:spin .95s linear infinite }
+  @keyframes spin { to { transform:rotate(360deg) } }
+  [data-state=live] .message, [data-state=paused] .message { display:none }
+  .info { padding:0 16px 0 22px; height:64px; color:var(--muted) }
+  .stats { gap:8px; font-size:14px; white-space:nowrap }
+  .stats .icon { width:17px; height:17px }
+  .controls { gap:4px; color:#425461 }
+  .controls button { width:38px; height:38px; padding:0 }
+  .controls .blend { font:600 12px/1 "Segoe UI",sans-serif; border:1px solid var(--line); height:28px }
+  .controls button[aria-pressed=true] { background:#e4f7f2; color:var(--accent) }
+  .guide { position:absolute; inset:0; background:linear-gradient(#ffffffab,#ffffffab) center/100% 1px no-repeat,
+    linear-gradient(#ffffffab,#ffffffab) center/1px 100% no-repeat; pointer-events:none }
+  .guide::after { content:""; position:absolute; top:50%; left:50%; width:28px; height:28px;
+    border-radius:50%; border:1.5px solid white; transform:translate(-50%,-50%); box-shadow:0 0 3px #0008 }
+  article:fullscreen { border:0; border-radius:0; background:#070b0e; color:white;
+    display:flex; flex-direction:column; justify-content:center }
+  article:fullscreen .picture { flex:1; min-height:0; width:100%; aspect-ratio:auto; background:inherit }
+  article:fullscreen .info,article:fullscreen .controls,article:fullscreen .scale { color:#e0e7ea }
+  article:fullscreen button:hover { color:#183441 }
+  article:fullscreen .name,article:fullscreen .info { height:54px }
+  @media(min-width:941px) {
+    .wrap { width:96%; max-width:clamp(800px,calc((100vh - 315px) * 16 / 9),1720px) }
+    header .wrap { height:56px }
+    .logo { width:32px; height:32px }
+    .tools { margin:12px 0 }
+    h1 { font-size:24px }
+    h2 { font-size:17px }
+    .name,.info { padding:0 14px }
+    .name { height:46px }
+    .info { height:42px }
+    .device { width:38px }
+    .controls button { width:34px; height:34px }
+  }
+  @media(max-width:1420px), (max-height:920px) {
+    .name .row { gap:8px }
+    .divider { margin:0 4px }
+    .stats { font-size:13px; gap:6px }
+    .controls { gap:0 }
+  }
+  @media(max-width:1170px), (max-height:840px) {
+    .stats .icon { display:none }
+    .controls button { width:33px }
+    .device { width:36px }
+    .state { font-size:12px; padding:4px 8px }
+  }
+  @media(max-width:940px) {
+    .wrap { width:94% }
+    #views { grid-template-columns:minmax(0,1fr); gap:10px }
+    header .wrap { height:54px }
+    .brand { font-size:17px; gap:8px }
+    .logo { width:32px; height:32px }
+    .tools { margin:12px 0 }
+    .name,.info { padding:0 12px; height:50px }
+    .actions { gap:8px }
+    nav button { min-width:0; padding:0 10px }
+  }
+  @media(min-width:440px) and (max-width:940px) {
+    /* 窄窗口把参数和控制键放到画面右侧。 */
+    #views:not(.single) article:not(:fullscreen) {
+      display:grid; grid-template-columns:minmax(0,1fr) clamp(148px,34vw,240px);
+      grid-template-rows:1fr 1fr; align-items:center;
+    }
+    #views:not(.single) article:not(:fullscreen) .picture { grid-area:1 / 1 / 3 / 2; width:100% }
+    #views:not(.single) article:not(:fullscreen) :is(.name,.info,.stats) {
+      flex-direction:column; justify-content:center; padding:0; height:auto; gap:5px
+    }
+    #views:not(.single) article:not(:fullscreen) .name .row { flex-direction:column; gap:2px }
+    #views:not(.single) article:not(:fullscreen) .divider { display:none }
+    #views:not(.single) article:not(:fullscreen) h2 { font-size:clamp(14px,2.45vw,18px) }
+    #views:not(.single) article:not(:fullscreen) .stats { gap:0 }
+    #views:not(.single) article:not(:fullscreen) .scale { width:90%; flex:0 }
+    #views:not(.single) article:not(:fullscreen) .name:has(.scale) { gap:2px }
+  }
+  @media(min-width:440px) and (max-width:675px) {
+    #views:not(.single) article:not(:fullscreen) .device { display:none }
+  }
+  @media(max-width:675px) {
+    .host .divider,time { display:none }
+    .host { font-size:13px; gap:6px }
+    h1 { display:none }
+    .actions { width:100%; justify-content:space-between }
+    nav button,#pause { padding:0 8px; font-size:13px; gap:5px }
+    .tools .icon { width:16px }
+    article { border-radius:13px }
+  }
+  @media(max-width:439px) {
+    .name,.info { height:44px }
+    nav button,#pause { padding:0 4px; font-size:12px; white-space:nowrap }
+    .tools .icon { display:none }
+    .name:has(.scale) .device { display:none }
+    h2 { font-size:15px }
+  }
+</style>
+</head>
+<body>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="aperture" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M14.3 8 20 18M9.7 8h11.46M7.4 12l5.72-9.9M9.7 16 4 6M14.3 16H2.84M16.6 12l-5.72 9.9"/></symbol>
+  <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></symbol>
+  <symbol id="split" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M12 3v18M2 12h20"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3.4"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
+  <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M9 21h6"/></symbol>
+  <symbol id="fps" viewBox="0 0 24 24"><path d="M4 18v-2m5 2v-6m5 6V8m5 10V4" stroke-width="2.5"/></symbol>
+  <symbol id="shot" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 21 20H3a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 3 7Z"/><circle cx="12" cy="13" r="4"/></symbol>
+  <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/><circle cx="12" cy="12" r=".65"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></symbol>
+  <symbol id="collapse" viewBox="0 0 24 24"><path d="M8 4v5H3m18 0h-5V4M3 15h5v5m8 0v-5h5"/></symbol>
+  <linearGradient id="silver" x2="0" y2="1"><stop stop-color="#eff3f5"/><stop offset="1" stop-color="#9aa7b4"/></linearGradient>
+  <radialGradient id="lens"><stop stop-color="#74dace"/><stop offset=".4" stop-color="#284151"/><stop offset=".8" stop-color="#141c2c"/><stop offset="1" stop-color="#65717b"/></radialGradient>
+  <symbol id="d405-device" viewBox="0 0 52 36">
+    <rect x="1" y="6" width="50" height="24" rx="9" fill="url(#silver)" stroke="#87949d"/>
+    <rect x="3.5" y="8.5" width="45" height="19" rx="7" fill="#293238"/>
+    <g fill="url(#lens)" stroke="#98a6b0" stroke-width=".8"><circle cx="13" cy="18" r="6.8"/><circle cx="39" cy="18" r="6.8"/></g>
+    <path d="M24 18h4" stroke="white" stroke-width="1.5"/>
+  </symbol>
+  <symbol id="ugreen-device" viewBox="0 0 52 36">
+    <path d="M16 24h20l3 9H13Z" fill="#3c474f"/><path d="M14 32h24" stroke="#939fa7" stroke-width="2"/>
+    <rect x="2" y="4" width="48" height="23" rx="7" fill="#222a31" stroke="#75828d" stroke-width="1.6"/>
+    <circle cx="26" cy="15.5" r="10" fill="#10151b" stroke="#535e67"/><circle cx="26" cy="15.5" r="7" fill="url(#lens)"/>
+    <circle cx="9" cy="16" r="1.2" fill="#57dfb7"/><path d="M41 14h4m-4 3h4" stroke="#8d99a1"/>
+  </symbol>
+  <symbol id="palm-device" viewBox="0 0 52 36">
+    <rect x="9" y="1" width="34" height="34" rx="5" fill="#34424c"/>
+    <g fill="#b9c7ce"><circle cx="13" cy="5" r="1.5"/><circle cx="39" cy="5" r="1.5"/>
+      <circle cx="13" cy="31" r="1.5"/><circle cx="39" cy="31" r="1.5"/></g>
+    <circle cx="26" cy="18" r="13" fill="#12191d" stroke="#82939f"/>
+    <circle cx="26" cy="18" r="9" fill="url(#lens)"/>
+  </symbol>
+</svg>
+<header>
+  <div class="wrap row spread">
+    <div class="row brand"><div class="logo"><svg class="icon"><use href="#aperture"/></svg></div>图书机器人<a class="books-link" href="/books">图书跟踪 →</a></div>
+    <div class="row host mono"><svg class="icon"><use href="#server"/></svg><span id="host"></span><span class="divider"></span><time></time></div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="row spread tools">
+    <h1>实时画面</h1>
+    <div class="row actions">
+      <nav class="row" aria-label="选择画面">
+        <button data-view="all" aria-pressed="true"><svg class="icon"><use href="#split"/></svg>四画面</button>
+        <button data-view="d405" aria-pressed="false">D405</button>
+        <button data-view="depth" aria-pressed="false">深度</button>
+        <button data-view="ugreen" aria-pressed="false">绿联4K</button>
+        <button data-view="palm" aria-pressed="false">掌部</button>
+      </nav>
+      <button id="pause"><svg class="icon"><use href="#stop"/></svg><span>暂停画面</span></button>
+    </div>
+  </div>
+  <section id="views" aria-label="相机预览"></section>
+</main>
+<template id="scale">
+  <div class="scale" title="动态 Jet 配色，每帧按有效深度分布上色。近蓝远红，黑色为无效深度。">
+    <div class="ramp"></div>
+    <div class="labels"><span>近</span><span class="invalid">无效</span><span>远</span></div>
+  </div>
+</template>
+<template id="card">
+  <article data-state="loading">
+    <div class="row spread name">
+      <div class="row"><svg class="device" aria-hidden="true"><use/></svg><h2></h2></div>
+      <span class="state" role="status">连接中</span>
+    </div>
+    <div class="picture">
+      <canvas width="1280" height="720"></canvas>
+      <div class="guide" hidden></div>
+      <div class="message">正在连接相机…</div>
+    </div>
+    <div class="row spread info">
+      <div class="row stats mono">
+        <svg class="icon"><use href="#screen"/></svg><span class="size">— × —</span>
+        <span class="divider"></span>
+        <svg class="icon"><use href="#fps"/></svg><span class="fps">— FPS</span>
+      </div>
+      <div class="row controls">
+        <button class="cross" title="中心参考线" aria-label="中心参考线" aria-pressed="false"><svg class="icon"><use href="#target"/></svg></button>
+        <button class="save" title="保存原图" aria-label="保存原图" disabled><svg class="icon"><use href="#shot"/></svg></button>
+        <button class="full" title="全屏查看" aria-label="全屏查看"><svg class="icon"><use href="#expand"/></svg></button>
+      </div>
+    </div>
+  </article>
+</template>
+<script>
+const $ = selector => document.querySelector(selector);
+const views = $('#views');
+const pauseButton = $('#pause');
+let view = 'all', paused = false;
+$('#host').textContent = location.hostname;
+function clock() {
+  $('time').textContent = new Date().toTimeString().slice(0, 8);
+}
+clock();
+setInterval(clock, 1000);
+
+function camera(id, name) {
+  const card = $('#card').content.firstElementChild.cloneNode(true);
+  const find = selector => card.querySelector(selector);
+  const canvas = find('canvas');
+  const ctx = canvas.getContext('2d', {alpha:false});
+  const full = find('.full');
+  const save = find('.save');
+  find('h2').textContent = name;
+  const isDepth = id === 'depth';
+  find('.device use').setAttribute('href', '#' + (isDepth ? 'd405' : id) + '-device');
+  canvas.setAttribute('aria-label', isDepth ? 'D405 对齐深度图' : name + '画面');
+  let rgbLayer;
+  if (isDepth) {
+    find('.name').insertBefore($('#scale').content.cloneNode(true), find('.state'));
+    rgbLayer = document.createElement('canvas');
+    rgbLayer.className = 'rgb-layer';
+    rgbLayer.setAttribute('aria-hidden', 'true');
+    rgbLayer.hidden = true;
+    canvas.after(rgbLayer);
+    const blend = document.createElement('button');
+    blend.className = 'blend';
+    blend.textContent = 'RGB';
+    blend.title = '叠加同帧 RGB，检查深度对齐';
+    blend.setAttribute('aria-label', blend.title);
+    blend.setAttribute('aria-pressed', 'false');
+    blend.onclick = () => {
+      rgbLayer.hidden = !rgbLayer.hidden;
+      blend.setAttribute('aria-pressed', String(!rgbLayer.hidden));
+    };
+    find('.controls').prepend(blend);
+    save.title = '保存深度伪彩图';
+    save.setAttribute('aria-label', save.title);
+  }
+  views.append(card);
+
+  let last = null;
+  function state(value, label, text) {
+    card.dataset.state = value;
+    find('.state').textContent = label;
+    if (text) find('.message').textContent = text;
+    if (value !== 'live') find('.fps').textContent = '— FPS';
+    if (value === 'error') last = null;
+    save.disabled = !last || (value !== 'live' && value !== 'paused');
+  }
+
+  function draw(image, blob, rgb) {
+    if (canvas.width !== image.width || canvas.height !== image.height) {
+      canvas.width = image.width;
+      canvas.height = image.height;
+    }
+    ctx.drawImage(image, 0, 0);
+    if (isDepth) {
+      // 独立保留同帧彩色画面，暂停后也可核对边缘，不改变下载的深度图。
+      if (rgbLayer.width !== rgb.width || rgbLayer.height !== rgb.height) {
+        rgbLayer.width = rgb.width;
+        rgbLayer.height = rgb.height;
+      }
+      rgbLayer.getContext('2d', {alpha:false}).drawImage(rgb, 0, 0);
+    }
+    last = blob;
+    if (card.dataset.state !== 'live') {
+      state('live', '实时');
+      find('.size').textContent = canvas.width + ' × ' + canvas.height;
+    }
+  }
+
+  find('.cross').onclick = event => {
+    const guide = find('.guide');
+    guide.hidden = !guide.hidden;
+    event.currentTarget.setAttribute('aria-pressed', String(!guide.hidden));
+  };
+  save.onclick = () => {
+    if (!last) return;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(last);
+    link.download = id + '-' + Date.now() + '.jpg';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+  };
+  if (!document.fullscreenEnabled) full.hidden = true;
+  full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : card.requestFullscreen();
+  card.onfullscreenchange = () => {
+    const expanded = document.fullscreenElement === card;
+    full.title = expanded ? '退出全屏' : '全屏查看';
+    full.setAttribute('aria-label', full.title);
+    find('.full use').setAttribute('href', expanded ? '#collapse' : '#expand');
+  };
+
+  function visible() {
+    card.hidden = view !== 'all' && view !== id;
+    return !card.hidden && !document.hidden && !paused &&
+      (!document.fullscreenElement || document.fullscreenElement === card);
+  }
+  return {id, visible, state, draw, fps:find('.fps')};
+}
+
+// 一个采集源对应一次请求。D405 的两幅图全部解码完成后一起绘制。
+function feed(...cards) {
+  let run = null;
+  async function stream(session) {
+    const {active, path} = session;
+    let count = 0, since = 0, after = '0';
+    while (run === session) {
+      const request = new AbortController();
+      session.request = request;
+      const timer = setTimeout(() => request.abort(), 7000);
+      try {
+        const response = await fetch('/frame/' + path + '?after=' + after, {
+          signal:request.signal, cache:'no-store'
+        });
+        if (!response.ok) {
+          const message = response.status === 503 ? await response.text() : '无法访问相机服务';
+          throw new Error(message);
+        }
+        const blob = await response.blob();
+        const split = Number(response.headers.get('X-Color-Length'));
+        const blobs = path === 'd405-pair'
+          ? [blob.slice(0, split, 'image/jpeg'), blob.slice(split, blob.size, 'image/jpeg')]
+          : [blob];
+        const images = await Promise.allSettled(blobs.map(part => createImageBitmap(part)));
+        try {
+          if (run !== session) return;
+          if (images.some(result => result.status === 'rejected')) throw new Error('图像解码失败');
+          active.forEach(card => {
+            const i = card.id === 'depth' ? 1 : 0;
+            card.draw(images[i].value, blobs[i], images[0].value);
+          });
+        } finally {
+          images.forEach(result => result.value?.close());
+        }
+        after = response.headers.get('X-Frame-Id');
+        const now = performance.now();
+        if (!since) {
+          since = now;
+        } else {
+          count++;
+          if (now - since >= 1000) {
+            const fps = (count * 1000 / (now - since)).toFixed(1) + ' FPS';
+            active.forEach(card => card.fps.textContent = fps);
+            since = now;
+            count = 0;
+          }
+        }
+      } catch (error) {
+        if (run !== session) return;
+        const reason = error.name === 'Error' ? error.message : '连接中断';
+        active.forEach(card => card.state('error', '重连中', reason + '，正在重试…'));
+        since = count = 0;
+        await new Promise(resolve => setTimeout(resolve, 1600));
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  return function update() {
+    const active = cards.filter(card => card.visible());
+    const path = active.some(card => card.id === 'depth') ? 'd405-pair' : active[0]?.id;
+    if (run && run.path === path && run.active.length === active.length) return;
+    run?.request?.abort();
+    run = null;
+    cards.forEach(card => {
+      if (active.includes(card)) card.state('loading', '连接中', '正在连接相机…');
+      else card.state('paused', '已暂停');
+    });
+    if (active.length) {
+      run = {active, path};
+      stream(run);
+    }
+  };
+}
+
+const channels = [
+  feed(camera('d405', 'D405 彩色'), camera('depth', 'D405 深度')),
+  feed(camera('ugreen', '绿联 CM930 4K')),
+  feed(camera('palm', '掌部相机')),
+];
+function refresh() {
+  channels.forEach(update => update());
+}
+document.querySelectorAll('nav button').forEach(button => {
+  button.onclick = () => {
+    view = button.dataset.view;
+    views.classList.toggle('single', view !== 'all');
+    document.querySelectorAll('nav button').forEach(item =>
+      item.setAttribute('aria-pressed', String(item === button)));
+    refresh();
+  };
+});
+pauseButton.onclick = () => {
+  paused = !paused;
+  $('#pause span').textContent = paused ? '继续预览' : '暂停画面';
+  $('#pause use').setAttribute('href', paused ? '#play' : '#stop');
+  refresh();
+};
+document.addEventListener('visibilitychange', refresh);
+document.addEventListener('fullscreenchange', refresh);
+refresh();
+</script>
+</body>
+</html>

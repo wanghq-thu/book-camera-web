@@ -1,0 +1,12 @@
+[Unit]
+Description=Book Robot camera preview and SAM3 book tracking
+
+[Service]
+WorkingDirectory=%h/workspace/book_robot/camera_web
+EnvironmentFile=-%h/.config/book-sam3.env
+ExecStart=%h/anaconda3/envs/book_robot/bin/python -u server.py --bind 192.168.1.100 --port 8080 --allow 192.168.1.117 --allow 192.168.1.105 --sam-host 192.168.112.159 --sam-port 8025
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
